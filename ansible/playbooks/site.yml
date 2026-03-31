@@ -1,0 +1,29 @@
+---
+# site.yml — Full stack provisioning playbook.
+# Applies all roles to the appropriate host groups.
+#
+# Usage:
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/site.yml \
+#     -e "environment=dev ecr_repo=123.dkr.ecr.us-east-1.amazonaws.com/myapp app_version=v1.2.3"
+
+- name: Apply common hardening to all managed hosts
+  hosts: all
+  gather_facts: true
+  roles:
+    - common
+  tags: [common]
+
+- name: Deploy application to app servers
+  hosts: role_app
+  gather_facts: true
+  roles:
+    - app
+  tags: [app]
+
+- name: Set up monitoring stack
+  hosts: role_monitoring
+  gather_facts: true
+  roles:
+    - prometheus
+    - grafana
+  tags: [monitoring]

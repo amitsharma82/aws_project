@@ -1,0 +1,7 @@
+---
+# App role defaults
+ecr_repo: ""           # Required: set via -e or group_vars
+app_version: "latest"
+app_port: 5000
+app_env: "dev"
+aws_region: "us-east-1"

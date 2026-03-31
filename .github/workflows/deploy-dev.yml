@@ -1,0 +1,106 @@
+##############################################################################
+# deploy-dev.yml — Continuous Delivery to Dev
+#
+# Triggered automatically when a PR is merged to main.
+# Steps:
+#   1. Authenticate to AWS via OIDC (no static keys)
+#   2. Build and push Docker image to ECR (tagged with git SHA)
+#   3. Run `terraform apply` on the dev environment
+#   4. Run Ansible deploy-app.yml on dev app servers
+##############################################################################
+
+name: Deploy to Dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (defaults to git SHA)"
+        required: false
+
+permissions:
+  id-token: write   # Required for OIDC
+  contents: read
+
+jobs:
+  deploy-dev:
+    name: Deploy to Dev
+    runs-on: ubuntu-latest
+    environment: development  # Links to GitHub Environment (optional protection rules)
+
+    env:
+      AWS_REGION: us-east-1
+      TF_ENV: dev
+      IMAGE_TAG: ${{ github.event.inputs.image_tag || github.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # --- AWS Authentication via OIDC ---
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.DEV_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # --- Build & Push ---
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: docker/app
+          push: true
+          tags: |
+            ${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}:latest
+
+      # --- Terraform ---
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.8.0"
+
+      - name: Terraform Init
+        run: terraform init
+        working-directory: terraform/environments/dev
+
+      - name: Terraform Plan
+        run: terraform plan -out=tfplan -var="alert_email=${{ secrets.ALERT_EMAIL }}"
+        working-directory: terraform/environments/dev
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve tfplan
+        working-directory: terraform/environments/dev
+
+      # --- Ansible Deploy ---
+      - name: Set up Python + Ansible
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible and AWS dependencies
+        run: |
+          pip install ansible boto3 botocore
+          ansible-galaxy collection install amazon.aws community.aws community.docker
+
+      - name: Run Ansible deploy-app playbook
+        run: |
+          ansible-playbook \
+            -i ansible/inventory/aws_ec2.yml \
+            ansible/playbooks/deploy-app.yml \
+            -e "environment=dev" \
+            -e "ecr_repo=${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}" \
+            -e "app_version=${{ env.IMAGE_TAG }}"
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: "False"
+
+      - name: Post deployment summary
+        run: |
+          echo "### Dev Deployment Complete" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image:** \`${{ env.IMAGE_TAG }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Environment:** dev" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY

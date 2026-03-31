@@ -1,0 +1,75 @@
+---
+# App role — deploy the containerised Flask application
+
+- name: Ensure Docker is installed and running
+  ansible.builtin.dnf:
+    name: docker
+    state: present
+  tags: [docker]
+
+- name: Start and enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  tags: [docker]
+
+- name: Add ec2-user to docker group
+  ansible.builtin.user:
+    name: ec2-user
+    groups: docker
+    append: true
+  tags: [docker]
+
+- name: Log in to ECR
+  ansible.builtin.shell: |
+    aws ecr get-login-password --region {{ aws_region }} | \
+    docker login --username AWS --password-stdin {{ ecr_repo }}
+  changed_when: false
+  tags: [deploy]
+
+- name: Pull application image
+  community.docker.docker_image:
+    name: "{{ ecr_repo }}:{{ app_version }}"
+    source: pull
+    force_source: true
+  tags: [deploy]
+
+- name: Create app log directory
+  ansible.builtin.file:
+    path: /var/log/app
+    state: directory
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  tags: [deploy]
+
+- name: Deploy app systemd unit
+  ansible.builtin.template:
+    src: app.service.j2
+    dest: /etc/systemd/system/app.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart app
+  tags: [deploy, systemd]
+
+- name: Enable and start app service
+  ansible.builtin.systemd:
+    name: app
+    state: started
+    enabled: true
+    daemon_reload: true
+  tags: [deploy]
+
+- name: Wait for app health check to pass
+  ansible.builtin.uri:
+    url: "http://localhost:{{ app_port }}/health"
+    status_code: 200
+  register: health_check
+  retries: 10
+  delay: 5
+  until: health_check.status == 200
+  tags: [deploy, verify]

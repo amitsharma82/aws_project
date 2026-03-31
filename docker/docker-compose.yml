@@ -1,0 +1,93 @@
+##############################################################################
+# docker-compose.yml — Local development stack
+#
+# Services:
+#   app       — Flask application (hot-reload via volume mount)
+#   postgres  — PostgreSQL (swap for MySQL if you want exact prod parity)
+#   redis     — Cache / session store
+#   prometheus — Metrics collection
+#   grafana   — Metrics dashboards
+#
+# Usage:
+#   docker-compose up          # start all services
+#   docker-compose up app      # start only the app
+#   docker-compose down -v     # stop and remove volumes
+##############################################################################
+
+version: "3.9"
+
+services:
+
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    ports:
+      - "5000:5000"
+    environment:
+      APP_ENV: development
+      APP_VERSION: local
+      FLASK_DEBUG: "true"
+      DATABASE_URL: "postgresql://devuser:devpass@postgres:5432/appdb"
+      REDIS_URL: "redis://redis:6379/0"
+    volumes:
+      # Hot-reload: mount source so changes reflect without rebuild
+      - ./app/app.py:/app/app.py:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: devuser
+      POSTGRES_PASSWORD: devpass
+      POSTGRES_DB: appdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devuser -d appdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --save 60 1
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+  grafana_data:

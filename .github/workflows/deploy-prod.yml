@@ -1,0 +1,154 @@
+##############################################################################
+# deploy-prod.yml — Controlled Delivery to Production
+#
+# Triggered ONLY by manual workflow_dispatch (human approval required).
+# Steps:
+#   1. Run Terraform plan (no apply yet) — output saved as artifact
+#   2. Require manual approval via GitHub Environment protection rules
+#   3. Apply Terraform
+#   4. Run Ansible rolling deployment
+#
+# Setup required in GitHub:
+#   - Create Environment "production" with required reviewers
+#   - Add repository secrets: PROD_AWS_ROLE_ARN, ECR_REPO_NAME, ALERT_EMAIL
+##############################################################################
+
+name: Deploy to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag to deploy to prod"
+        required: true
+      reason:
+        description: "Reason for deployment (for audit trail)"
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    name: Terraform Plan (prod)
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: us-east-1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC — plan only role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.PROD_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.8.0"
+
+      - name: Terraform Init
+        run: terraform init
+        working-directory: terraform/environments/prod
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          terraform plan \
+            -out=tfplan \
+            -var="alert_email=${{ secrets.ALERT_EMAIL }}" \
+            -var="allowed_cidrs=[\"${{ secrets.ALLOWED_CIDR }}\"]" \
+            2>&1 | tee plan-output.txt
+        working-directory: terraform/environments/prod
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan-${{ github.run_id }}
+          path: |
+            terraform/environments/prod/tfplan
+            terraform/environments/prod/plan-output.txt
+
+      - name: Comment plan on workflow summary
+        run: |
+          echo "### Terraform Plan — Production" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          tail -50 terraform/environments/prod/plan-output.txt >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+
+  approve-and-deploy:
+    name: Apply + Deploy (requires approval)
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: production   # <-- GitHub Environment with required reviewers
+
+    env:
+      AWS_REGION: us-east-1
+      IMAGE_TAG: ${{ github.event.inputs.image_tag }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC — deploy role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.PROD_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # --- Download the approved plan ---
+      - name: Download Terraform plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan-${{ github.run_id }}
+          path: terraform/environments/prod/
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.8.0"
+
+      - name: Terraform Init
+        run: terraform init
+        working-directory: terraform/environments/prod
+
+      - name: Terraform Apply (approved plan)
+        run: terraform apply tfplan
+        working-directory: terraform/environments/prod
+
+      # --- ECR Login ---
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # --- Ansible Deploy ---
+      - name: Set up Python + Ansible
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible and dependencies
+        run: |
+          pip install ansible boto3 botocore
+          ansible-galaxy collection install amazon.aws community.aws community.docker
+
+      - name: Run Ansible rolling deploy to production
+        run: |
+          ansible-playbook \
+            -i ansible/inventory/aws_ec2.yml \
+            ansible/playbooks/deploy-app.yml \
+            -e "environment=prod" \
+            -e "ecr_repo=${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}" \
+            -e "app_version=${{ env.IMAGE_TAG }}"
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: "False"
+
+      - name: Production deployment summary
+        run: |
+          echo "### Production Deployment Complete" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image:** \`${{ env.IMAGE_TAG }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Deployed by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Reason:** ${{ github.event.inputs.reason }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY

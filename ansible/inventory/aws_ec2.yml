@@ -1,0 +1,43 @@
+---
+# Dynamic inventory using the aws_ec2 plugin.
+# Discovers EC2 instances in the configured region and groups them by tags.
+#
+# Requirements:
+#   pip install boto3 botocore
+#   ansible-galaxy collection install amazon.aws
+#
+# Usage:
+#   ansible-inventory -i inventory/aws_ec2.yml --list
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/site.yml
+
+plugin: amazon.aws.aws_ec2
+
+regions:
+  - us-east-1
+
+# Filter to only running instances with our project tag
+filters:
+  instance-state-name: running
+  "tag:ManagedBy": terraform
+
+# Create groups based on tags
+keyed_groups:
+  # Group by Environment tag: dev_instances, prod_instances
+  - key: tags.Environment
+    prefix: ""
+    separator: "_instances"
+
+  # Group by Role tag: app, monitoring
+  - key: tags.Role
+    prefix: "role_"
+    separator: ""
+
+# Use private IP for connection (via bastion or VPN)
+hostnames:
+  - private-ip-address
+
+# Variables attached to each host
+compose:
+  ansible_host: private_ip_address
+  environment: tags.Environment
+  instance_role: tags.Role

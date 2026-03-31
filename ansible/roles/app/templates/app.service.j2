@@ -1,0 +1,26 @@
+[Unit]
+Description=Flask Application Container
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Restart=always
+RestartSec=10s
+ExecStartPre=-/usr/bin/docker stop app
+ExecStartPre=-/usr/bin/docker rm app
+ExecStart=/usr/bin/docker run \
+  --name app \
+  --rm \
+  --publish {{ app_port }}:{{ app_port }} \
+  --env APP_ENV={{ app_env }} \
+  --env APP_VERSION={{ app_version }} \
+  --env AWS_REGION={{ aws_region }} \
+  --log-driver awslogs \
+  --log-opt awslogs-region={{ aws_region }} \
+  --log-opt awslogs-group=/app/{{ app_env }}/application \
+  --log-opt awslogs-stream={{ ansible_hostname }} \
+  {{ ecr_repo }}:{{ app_version }}
+ExecStop=/usr/bin/docker stop app
+
+[Install]
+WantedBy=multi-user.target

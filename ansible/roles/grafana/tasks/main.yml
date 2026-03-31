@@ -1,0 +1,91 @@
+---
+# Grafana role — install OSS, provision datasource and dashboard
+
+- name: Add Grafana repository
+  ansible.builtin.yum_repository:
+    name: grafana
+    description: Grafana OSS repository
+    baseurl: https://rpm.grafana.com
+    repo_gpgcheck: true
+    gpgcheck: true
+    gpgkey: https://rpm.grafana.com/gpg.key
+    enabled: true
+  tags: [grafana, install]
+
+- name: Install Grafana
+  ansible.builtin.dnf:
+    name: "grafana-{{ grafana_version }}"
+    state: present
+  tags: [grafana, install]
+
+- name: Create Grafana provisioning directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: "0755"
+  loop:
+    - /etc/grafana/provisioning/datasources
+    - /etc/grafana/provisioning/dashboards
+    - /var/lib/grafana/dashboards
+  tags: [grafana, config]
+
+- name: Retrieve admin password from SSM
+  community.aws.aws_ssm_parameter_store:
+    name: "{{ grafana_admin_password_ssm_param }}"
+    region: "{{ aws_region | default('us-east-1') }}"
+  register: grafana_admin_password_result
+  ignore_errors: true
+  tags: [grafana, config]
+
+- name: Set Grafana admin password fact
+  ansible.builtin.set_fact:
+    grafana_admin_password: "{{ grafana_admin_password_result.value | default('changeme123!') }}"
+  tags: [grafana, config]
+
+- name: Configure Grafana ini
+  ansible.builtin.template:
+    src: grafana.ini.j2
+    dest: /etc/grafana/grafana.ini
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana
+  tags: [grafana, config]
+
+- name: Provision Prometheus datasource
+  ansible.builtin.template:
+    src: datasource.yml.j2
+    dest: /etc/grafana/provisioning/datasources/prometheus.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana
+  tags: [grafana, config]
+
+- name: Provision dashboard configuration
+  ansible.builtin.copy:
+    dest: /etc/grafana/provisioning/dashboards/default.yml
+    content: |
+      apiVersion: 1
+      providers:
+        - name: default
+          type: file
+          disableDeletion: false
+          updateIntervalSeconds: 30
+          options:
+            path: /var/lib/grafana/dashboards
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana
+  tags: [grafana, config]
+
+- name: Enable and start Grafana
+  ansible.builtin.systemd:
+    name: grafana-server
+    state: started
+    enabled: true
+    daemon_reload: true
+  tags: [grafana]

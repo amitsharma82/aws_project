@@ -1,0 +1,44 @@
+---
+# setup-monitoring.yml — Install and configure Prometheus + Grafana
+# Run this after a new monitoring EC2 is provisioned by Terraform.
+#
+# Usage:
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/setup-monitoring.yml \
+#     -e "environment=dev prometheus_url=http://localhost:9090"
+
+- name: Configure monitoring stack
+  hosts: role_monitoring
+  gather_facts: true
+
+  roles:
+    - common
+    - prometheus
+    - grafana
+
+  post_tasks:
+    - name: Wait for Prometheus to be available
+      ansible.builtin.uri:
+        url: "http://localhost:9090/-/healthy"
+        status_code: 200
+      register: prom_health
+      retries: 10
+      delay: 5
+      until: prom_health.status == 200
+      tags: [verify]
+
+    - name: Wait for Grafana to be available
+      ansible.builtin.uri:
+        url: "http://localhost:3000/api/health"
+        status_code: 200
+      register: grafana_health
+      retries: 10
+      delay: 5
+      until: grafana_health.status == 200
+      tags: [verify]
+
+    - name: Print monitoring URLs
+      ansible.builtin.debug:
+        msg:
+          - "Prometheus : http://{{ ansible_host }}:9090"
+          - "Grafana    : http://{{ ansible_host }}:3000"
+      tags: [always]

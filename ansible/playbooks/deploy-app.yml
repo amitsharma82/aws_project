@@ -1,0 +1,51 @@
+---
+# deploy-app.yml — Rolling application deployment playbook.
+# Called by the CI/CD pipeline (GitHub Actions deploy-dev.yml / deploy-prod.yml).
+#
+# Usage:
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/deploy-app.yml \
+#     -e "ecr_repo=123.dkr.ecr.us-east-1.amazonaws.com/myapp app_version=abc1234 environment=dev"
+
+- name: Deploy new application version
+  hosts: role_app
+  gather_facts: false
+  serial: 1           # One host at a time (rolling deploy)
+  max_fail_percentage: 0
+
+  vars:
+    deploy_start_time: "{{ ansible_date_time.iso8601 }}"
+
+  pre_tasks:
+    - name: Validate required variables
+      ansible.builtin.assert:
+        that:
+          - ecr_repo is defined and ecr_repo | length > 0
+          - app_version is defined and app_version | length > 0
+        fail_msg: "Required variables 'ecr_repo' and 'app_version' must be set"
+      tags: [always]
+
+    - name: Log deployment start
+      ansible.builtin.debug:
+        msg: "Deploying {{ ecr_repo }}:{{ app_version }} to {{ inventory_hostname }}"
+      tags: [always]
+
+  roles:
+    - role: app
+      tags: [deploy]
+
+  post_tasks:
+    - name: Verify health check after deployment
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ app_port | default(5000) }}/health"
+        status_code: 200
+        timeout: 10
+      register: health
+      retries: 5
+      delay: 5
+      until: health.status == 200
+      tags: [verify]
+
+    - name: Log deployment success
+      ansible.builtin.debug:
+        msg: "Successfully deployed {{ app_version }} to {{ inventory_hostname }}"
+      tags: [always]

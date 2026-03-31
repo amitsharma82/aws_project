@@ -1,0 +1,13 @@
+---
+prometheus_version: "2.51.0"
+prometheus_port: 9090
+prometheus_retention: "15d"
+prometheus_scrape_interval: "15s"
+
+# App servers are discovered via EC2 tags in the scrape config
+aws_region: "us-east-1"
+environment: "dev"
+
+# Node exporter port on targets
+node_exporter_port: 9100
+app_metrics_port: 5000

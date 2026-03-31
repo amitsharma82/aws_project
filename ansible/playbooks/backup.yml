@@ -1,0 +1,72 @@
+---
+# backup.yml — Trigger a manual on-demand backup and verify retention.
+# AWS Backup handles scheduled backups; this playbook is for on-demand use
+# (e.g. before a risky deployment or infrastructure change).
+#
+# Usage:
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/backup.yml \
+#     -e "environment=prod db_instance_id=myproject-prod-db aws_region=us-east-1"
+
+- name: Trigger on-demand RDS snapshot and verify backups
+  hosts: localhost
+  gather_facts: false
+  connection: local
+
+  vars:
+    snapshot_id: "manual-{{ environment }}-{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}"
+
+  tasks:
+    - name: Validate required variables
+      ansible.builtin.assert:
+        that:
+          - environment is defined
+          - db_instance_id is defined
+          - aws_region is defined
+        fail_msg: "environment, db_instance_id, and aws_region must be set"
+      tags: [always]
+
+    - name: Create manual RDS snapshot
+      amazon.aws.rds_snapshot:
+        region: "{{ aws_region }}"
+        db_instance_identifier: "{{ db_instance_id }}"
+        db_snapshot_identifier: "{{ snapshot_id }}"
+        state: present
+        wait: true
+        wait_timeout: 600
+        tags:
+          Environment: "{{ environment }}"
+          CreatedBy: ansible-backup-playbook
+      register: snapshot_result
+      tags: [backup, rds]
+
+    - name: Display snapshot details
+      ansible.builtin.debug:
+        msg:
+          - "Snapshot ID       : {{ snapshot_result.snapshot_identifier }}"
+          - "Status            : {{ snapshot_result.status }}"
+          - "Allocated Storage : {{ snapshot_result.allocated_storage }} GB"
+      tags: [backup]
+
+    - name: List recent automated backups (last 7 days)
+      amazon.aws.rds_snapshot_info:
+        region: "{{ aws_region }}"
+        db_instance_identifier: "{{ db_instance_id }}"
+        snapshot_type: automated
+      register: automated_backups
+      tags: [verify]
+
+    - name: Verify at least 1 automated backup exists
+      ansible.builtin.assert:
+        that:
+          - automated_backups.snapshots | length > 0
+        fail_msg: "No automated backups found for {{ db_instance_id }}. Check backup retention settings."
+        success_msg: "Found {{ automated_backups.snapshots | length }} automated backup(s)"
+      tags: [verify]
+
+    - name: Show oldest and newest backup timestamps
+      ansible.builtin.debug:
+        msg:
+          - "Total automated backups : {{ automated_backups.snapshots | length }}"
+          - "Most recent backup      : {{ (automated_backups.snapshots | sort(attribute='snapshot_create_time') | last).snapshot_create_time }}"
+      when: automated_backups.snapshots | length > 0
+      tags: [verify]

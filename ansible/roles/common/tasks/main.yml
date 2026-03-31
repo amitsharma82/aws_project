@@ -1,0 +1,102 @@
+---
+# Common role — OS hardening and base packages
+
+- name: Update all packages
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest
+  tags: [packages, update]
+
+- name: Install base packages
+  ansible.builtin.dnf:
+    name: "{{ common_packages }}"
+    state: present
+  tags: [packages]
+
+- name: Harden SSH configuration
+  ansible.builtin.template:
+    src: sshd_config.j2
+    dest: /etc/ssh/sshd_config
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd
+  tags: [ssh, hardening]
+
+- name: Configure fail2ban for SSH
+  ansible.builtin.template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+  tags: [fail2ban, hardening]
+
+- name: Enable and start fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true
+  tags: [fail2ban]
+
+- name: Configure NTP (chrony)
+  ansible.builtin.lineinfile:
+    path: /etc/chrony.conf
+    regexp: "^server {{ item }}"
+    line: "server {{ item }} iburst"
+    insertafter: "^# Please"
+  loop: "{{ ntp_servers }}"
+  notify: Restart chronyd
+  tags: [ntp]
+
+- name: Configure auditd rules
+  ansible.builtin.copy:
+    dest: /etc/audit/rules.d/hardening.rules
+    content: |
+      # Monitor privilege escalation
+      -a always,exit -F arch=b64 -S setuid -S setgid -F exit=0 -k privilege_escalation
+      # Monitor /etc/passwd and /etc/shadow changes
+      -w /etc/passwd -p wa -k identity
+      -w /etc/shadow -p wa -k identity
+      # Monitor sudoers changes
+      -w /etc/sudoers -p wa -k sudoers
+      # Monitor SSH key changes
+      -w /root/.ssh -p wa -k ssh_keys
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Restart auditd
+  tags: [audit, hardening]
+
+- name: Disable unused kernel modules
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/disable-unused.conf
+    content: |
+      install cramfs /bin/true
+      install freevxfs /bin/true
+      install jffs2 /bin/true
+      install hfs /bin/true
+      install hfsplus /bin/true
+      install udf /bin/true
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [hardening]
+
+- name: Set kernel security parameters (sysctl)
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_set: true
+    state: present
+    reload: true
+  loop:
+    - { key: "net.ipv4.conf.all.send_redirects", value: "0" }
+    - { key: "net.ipv4.conf.default.send_redirects", value: "0" }
+    - { key: "net.ipv4.conf.all.accept_redirects", value: "0" }
+    - { key: "net.ipv4.conf.default.accept_redirects", value: "0" }
+    - { key: "net.ipv4.conf.all.log_martians", value: "1" }
+    - { key: "kernel.dmesg_restrict", value: "1" }
+  tags: [sysctl, hardening]

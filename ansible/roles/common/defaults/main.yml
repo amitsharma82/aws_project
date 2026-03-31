@@ -1,0 +1,32 @@
+---
+# Common role defaults
+
+# Packages to install on every managed host
+common_packages:
+  - vim
+  - git
+  - curl
+  - wget
+  - htop
+  - jq
+  - unzip
+  - fail2ban
+  - audit
+  - ntp
+  - amazon-cloudwatch-agent
+
+# SSH hardening settings
+sshd_permit_root_login: "no"
+sshd_password_authentication: "no"
+sshd_max_auth_tries: 3
+sshd_allow_tcp_forwarding: "no"
+sshd_x11_forwarding: "no"
+
+# Fail2ban defaults
+fail2ban_bantime: 3600
+fail2ban_findtime: 600
+fail2ban_maxretry: 5
+
+# NTP server
+ntp_servers:
+  - 169.254.169.123  # AWS Time Sync Service
