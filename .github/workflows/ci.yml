@@ -51,15 +51,12 @@ jobs:
 
       - uses: terraform-linters/setup-tflint@v4
 
-      - name: Init tflint
-        run: tflint --init
-        working-directory: terraform/modules/networking
-
-      - name: Run tflint on each module
+      - name: Run tflint on Terraform roots
         run: |
-          for dir in terraform/modules/*/; do
+          set -e
+          for dir in terraform/modules/*/ terraform/environments/*/ terraform/global/*/; do
             echo "==> Linting $dir"
-            tflint "$dir" || true
+            (cd "$dir" && tflint --init && tflint)
           done
 
   lint-yaml:
@@ -127,7 +124,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: app:ci-${{ github.sha }}
           format: "table"
@@ -136,7 +133,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Run Trivy SBOM (advisory)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: app:ci-${{ github.sha }}
           format: "cyclonedx"
@@ -156,7 +153,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run checkov on Terraform
-        uses: bridgecrewio/checkov-action@master
+        uses: bridgecrewio/checkov-action@v12.1347.0
         with:
           directory: terraform/
           framework: terraform

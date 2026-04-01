@@ -12,9 +12,6 @@
   serial: 1           # One host at a time (rolling deploy)
   max_fail_percentage: 0
 
-  vars:
-    deploy_start_time: "{{ ansible_date_time.iso8601 }}"
-
   pre_tasks:
     - name: Validate required variables
       ansible.builtin.assert:

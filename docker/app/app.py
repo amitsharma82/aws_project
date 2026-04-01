@@ -5,13 +5,13 @@ Exposes:
   GET /health      — ALB health check endpoint
   GET /metrics     — Prometheus metrics (via prometheus_client)
   GET /api/items   — Sample API endpoint
-  POST /api/items  — Create an item (writes to DB if DATABASE_URL set)
+  POST /api/items  — Create an item (in-memory store for this demo)
 """
 
 import os
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request
 from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
@@ -57,6 +57,15 @@ _items: list[dict] = [
 _next_id = 3
 
 
+def _metric_endpoint(path: str) -> str:
+    """Normalize dynamic path segments so Prometheus label cardinality stays bounded."""
+    if path.startswith("/api/items/") and len(path) > len("/api/items/"):
+        rest = path[len("/api/items/") :]
+        if rest.isdigit():
+            return "/api/items/<id>"
+    return path
+
+
 # ---------------------------------------------------------------------------
 # Middleware — record latency and request count
 # ---------------------------------------------------------------------------
@@ -68,14 +77,15 @@ def start_timer():
 @app.after_request
 def record_metrics(response):
     latency = time.time() - request.start_time
+    ep = _metric_endpoint(request.path)
     REQUEST_COUNT.labels(
         method=request.method,
-        endpoint=request.path,
+        endpoint=ep,
         http_status=response.status_code,
     ).inc()
     REQUEST_LATENCY.labels(
         method=request.method,
-        endpoint=request.path,
+        endpoint=ep,
     ).observe(latency)
     return response
 
@@ -87,7 +97,10 @@ def record_metrics(response):
 @app.route("/health")
 def health():
     """ALB health check — returns 200 when the process is healthy."""
-    return jsonify({"status": "healthy", "timestamp": datetime.utcnow().isoformat()}), 200
+    return jsonify({
+        "status": "healthy",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }), 200
 
 
 @app.route("/metrics")
@@ -129,7 +142,7 @@ def create_item():
     item = {
         "id": _next_id,
         "name": name,
-        "created_at": datetime.utcnow().isoformat() + "Z",
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     _items.append(item)
     _next_id += 1

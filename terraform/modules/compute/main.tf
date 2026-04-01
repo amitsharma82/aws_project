@@ -45,12 +45,12 @@ resource "aws_ecr_lifecycle_policy" "app" {
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep last 10 tagged images"
+      description  = "Keep last 10 tagged images (CI pushes v<sha> for lifecycle; deploy uses raw SHA tag)"
       selection = {
-        tagStatus   = "tagged"
+        tagStatus     = "tagged"
         tagPrefixList = ["v"]
-        countType   = "imageCountMoreThan"
-        countNumber = 10
+        countType     = "imageCountMoreThan"
+        countNumber   = 10
       }
       action = { type = "expire" }
     }, {

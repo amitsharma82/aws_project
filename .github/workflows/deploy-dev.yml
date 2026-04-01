@@ -57,6 +57,7 @@ jobs:
           push: true
           tags: |
             ${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}:${{ env.IMAGE_TAG }}
+            ${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}:v${{ env.IMAGE_TAG }}
             ${{ steps.ecr-login.outputs.registry }}/${{ secrets.ECR_REPO_NAME }}:latest
 
       # --- Terraform ---
